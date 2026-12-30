@@ -34,10 +34,25 @@ jobs:
           if not out:
               raise SystemExit('No stations found')
           json.dump(out, open('obs.json', 'w'))
+          buf = io.BytesIO()
+          with ftplib.FTP('ftp.bom.gov.au', timeout=60) as f:
+              f.login()
+              f.retrbinary('RETR /anon/gen/fwo/IDN11060.xml', buf.write)
+          towns = 'Alstonville,Ballina,Byron Bay,Casino,Evans Head,Grafton,Kyogle,Lismore,Maclean,Mullumbimby,Murwillumbah,Nimbin,Tenterfield,Tweed Heads,Yamba'.split(',')
+          fc = {}
+          for a in ET.fromstring(buf.getvalue()).iter('area'):
+              if a.get('description') not in towns:
+                  continue
+              days = {}
+              for p in a.findall('forecast-period'):
+                  t = {x.get('type'): x.text for x in p}
+                  days[p.get('start-time-local')[:10]] = ' '.join(v for v in (t.get('precis'), t.get('probability_of_precipitation') and 'Rain ' + t['probability_of_precipitation']) if v)
+              fc[a.get('description')] = days
+          json.dump(fc, open('bom.json', 'w'))
           PY
       - name: Save
         run: |
           git config user.name obs-bot
           git config user.email obs-bot@users.noreply.github.com
-          git add obs.json
+          git add obs.json bom.json
           git diff --cached --quiet || (git commit -m "Update observations" && git push)
