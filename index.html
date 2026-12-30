@@ -31,6 +31,10 @@ label{display:block;margin-top:10px;font-weight:600}
 input{display:block;width:100%;min-height:46px;margin-top:4px;padding:8px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px}
 .dirs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}
 .dirs button[aria-pressed=true]{background:var(--sock);border-color:var(--sock);color:#10263a}
+summary{padding:10px 0;cursor:pointer;border-top:1px solid var(--line)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.85rem;white-space:nowrap}td,th{padding:4px 5px;text-align:left}
+.ok{background:#27b06a55}.bad{background:#d9483533}.night{color:var(--mute)}
+select{display:block;width:100%;min-height:46px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px}
 #err{color:var(--no);font-weight:600}
 </style>
 </head>
@@ -61,6 +65,8 @@ input{display:block;width:100%;min-height:46px;margin-top:4px;padding:8px;font:i
 <label>Max tide m (optional)<input id="thi" type="number" step="0.1"></label>
 </div>
 <small>Tide is a model estimate relative to mean sea level, not BOM table height. Leave blank for any tide.</small>
+<label>Weather station<select id="stn"></select></label>
+<label>BOM forecast town<select id="town"></select></label>
 <p id="err" role="alert"></p>
 <div class="row"><button class="main">Save site</button><button type="button" id="cancel">Cancel</button></div>
 <div class="row"><button type="button" id="del">Delete site</button></div>
@@ -78,19 +84,19 @@ const point=d=>PTS[Math.round(d/22.5)%16];
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 // Returns the reasons it isn't flyable; an empty list means flyable
-let obs=[];
+let obs=[],bom={};
 // obs.json is read from the repository itself, because Pages doesn't rebuild on the Action's commits
-async function loadObs(){
+async function loadFile(name,empty){
   let url='obs.json';
   if(location.hostname.endsWith('.github.io'))url=`https://raw.githubusercontent.com/${location.hostname.split('.')[0]}/${location.pathname.split('/')[1]||location.hostname}/main/obs.json`;
   if(url.endsWith('/index.html/main/obs.json'))url=url.replace('/index.html/',`/${location.hostname}/`);
-  try{const r=await fetch(url,{cache:'no-store'});obs=r.ok?await r.json():[]}catch(e){obs=[]}
+  try{const r=await fetch(url.replace('obs.json',name),{cache:'no-store'});return r.ok?await r.json():empty}catch(e){return empty}
 }
 const km=(a,b)=>111*Math.hypot(a.lat-b.lat,(a.lon-b.lon)*Math.cos(a.lat*Math.PI/180));
 const reading=o=>{const age=Math.round((Date.now()-new Date(o.time))/60000);return `${esc(o.dir||'?')} ${o.spd} km/h, gusts ${o.gust??'?'} (${age} min ago${age>90?', old':''})`};
 function station(s){
   if(!obs.length)return 'BOM readings not available';
-  const o=[...obs].sort((a,b)=>km(s,a)-km(s,b))[0];
+  const o=obs.find(x=>x.name===s.stn)||[...obs].sort((a,b)=>km(s,a)-km(s,b))[0];
   const out=o.spd<s.min||o.spd>s.max||o.gust>s.gust||(o.spd>0&&!s.dirs.includes(o.dir));
   return `BOM ${esc(o.name)}, ${Math.round(km(s,o))} km away: ${reading(o)}${out?'. <strong>Outside your limits</strong>':''}`;
 }
@@ -130,6 +136,33 @@ function dial(s,dir){
 <g fill="none" stroke="var(--sock)" stroke-width="7">${arcs}</g>
 <path d="M40 56L31 20L40 27L49 20Z" fill="var(--ink)" transform="rotate(${dir} 40 40)"/></svg>`;
 }
+function tideChart(tide,day,rise,set){
+  if(!tide)return '';
+  const v=tide.time.map((t,i)=>[t,tide.sea_level_height_msl[i]]).filter(x=>x[0].startsWith(day)&&x[1]!=null);
+  if(v.length<2)return '';
+  const lo=Math.min(...v.map(x=>x[1])),hi=Math.max(...v.map(x=>x[1]));
+  const X=t=>(+t.slice(11,13)+t.slice(14,16)/60)*13,Y=m=>65-(m-lo)/(hi-lo||1)*48;
+  const marks=v.map(([t,m],i)=>{const a=v[i-1]?.[1],b=v[i+1]?.[1];return a!=null&&b!=null&&(m-a)*(m-b)>=0&&m!==a?`<text x="${X(t)}" y="${m>a?Y(m)-4:Y(m)+12}" text-anchor="middle">${m.toFixed(1)} m ${t.slice(11,16)}</text>`:''}).join('');
+  return `<svg viewBox="-8 0 320 92" width="100%" role="img" aria-label="Tide chart" font-size="10" fill="var(--ink)">
+<g fill="var(--line)" opacity=".5"><rect x="0" width="${X(rise)}" height="80"/><rect x="${X(set)}" width="${312-X(set)}" height="80"/></g>
+<polyline fill="none" stroke="var(--sock)" stroke-width="2.5" points="${v.map(([t,m])=>X(t)+','+Y(m)).join(' ')}"/>${marks}
+${[0,6,12,18].map(n=>`<text x="${n*13}" y="90">${n}:00</text>`).join('')}</svg>`;
+}
+function forecast(s,data,tide){
+  const h=data.hourly,d=data.daily;
+  return d.time.map((day,n)=>{
+    let count=0;
+    const rows=h.time.map((t,i)=>{
+      if(!t.startsWith(day))return '';
+      const r=why(s,h,i,tide),ok=!r.length;if(ok)count++;
+      const j=tide?tide.time.indexOf(t):-1,m=j<0?null:tide.sea_level_height_msl[j];
+      return `<tr class="${ok?'ok':h.is_day[i]?'bad':'night'}"><td>${ok?'✓':'✗'} ${t.slice(11,16)}</td><td>${point(h.wind_direction_10m[i])} ${Math.round(h.wind_speed_10m[i])}-${Math.round(h.wind_gusts_10m[i])}</td><td>${h.precipitation[i]??'?'} mm ${h.precipitation_probability[i]??'?'}%</td><td>${m==null?'–':m.toFixed(1)}</td><td>${r.join(', ')}</td></tr>`;
+    }).join('');
+    const rise=d.sunrise[n],set=d.sunset[n],b=bom[s.town]?.[day];
+    return `<details><summary><strong>${when(day+'T00:00').slice(0,-6)}</strong> · ${count} flyable h<small>Sunrise ${rise.slice(11)} · Sunset ${set.slice(11)}${b?` · BOM ${esc(s.town)}: ${esc(b)}`:''}</small></summary>
+${tideChart(tide,day,rise,set)}<div class="scroll"><table><tr><th>Time</th><th>Wind-gust km/h</th><th>Rain</th><th>Tide m</th><th>Why not</th></tr>${rows}</table></div></details>`;
+  }).join('');
+}
 function card(s,data,tide){
   const c=data.current,h=data.hourly,now=why(s,c,null,tide);
   const ahead=h.time.map((t,i)=>i).filter(i=>h.time[i]>c.time);
@@ -146,19 +179,19 @@ function card(s,data,tide){
   }
   return {go:!now.length,html:`<div class="top">${dial(s,c.wind_direction_10m)}<div>
 <h2>${esc(s.name)}</h2><div class="status">${status}</div><strong>${detail}</strong>
-<small>Now ${point(c.wind_direction_10m)} ${Math.round(c.wind_speed_10m)} km/h, gusts ${Math.round(c.wind_gusts_10m)}${now.length?'. Why not: '+now.join(', '):''}</small></div></div><small>${station(s)}</small><small>${tideInfo(tide,c.time)}</small>`};
+<small>Now ${point(c.wind_direction_10m)} ${Math.round(c.wind_speed_10m)} km/h, gusts ${Math.round(c.wind_gusts_10m)}${now.length?'. Why not: '+now.join(', '):''}</small></div></div><small>${station(s)}</small><small>${tideInfo(tide,c.time)}</small>${forecast(s,data,tide)}`};
 }
 async function load(){
   const list=$('list');list.innerHTML=sites.length?'':'<p>No sites yet. Add one with its flyable wind directions and speeds.</p>';
   $('updated').textContent=sites.length?'Checked '+new Date().toLocaleTimeString('en-AU',{hour:'2-digit',minute:'2-digit'})+'. Times are local to each site.':'';
-  const ready=loadObs();
+  const ready=Promise.all([loadFile('obs.json',[]),loadFile('bom.json',{})]).then(r=>{[obs,bom]=r});
   ready.then(()=>{$('all').innerHTML=obs.length?obs.map(o=>`<p><strong>${esc(o.name)}</strong><small>${reading(o)}</small></p>`).join(''):'<p>No readings yet. Check the Action has run.</p>'});
   sites.forEach(async(s,n)=>{
     const el=document.createElement('article');list.append(el);
     el.innerHTML=`<h2>${esc(s.name)}</h2><small>Loading forecast…</small>`;
     const v='wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,is_day';
     try{
-      const res=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${s.lat}&longitude=${s.lon}&current=${v}&hourly=${v},precipitation_probability&wind_speed_unit=kmh&timezone=auto&forecast_days=7`);
+      const res=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${s.lat}&longitude=${s.lon}&current=${v}&hourly=${v},precipitation_probability&daily=sunrise,sunset&wind_speed_unit=kmh&timezone=auto&forecast_days=7`);
       if(!res.ok)throw new Error('server replied '+res.status);
       const data=await res.json();
       let tide=null;
@@ -176,6 +209,11 @@ function open(n){
   $('ftitle').textContent=n==null?'New site':'Edit site';
   $('name').value=s.name||'';$('pos').value=s.name?s.lat+', '+s.lon:'';
   for(const k of ['min','max','gust','rain','tlo','thi'])$(k).value=s[k]??'';
+  for(const [id,names,none] of [['stn',obs.map(o=>o.name),'Nearest station'],['town',Object.keys(bom),'None']]){
+    const list=[...new Set([...names,s[id]].filter(Boolean))].sort();
+    $(id).innerHTML=`<option value="">${none}</option>`+list.map(x=>`<option>${esc(x)}</option>`).join('');
+    $(id).value=s[id]||'';
+  }
   picked=new Set(s.dirs);
   [...$('dirs').children].forEach(b=>b.setAttribute('aria-pressed',picked.has(b.textContent)));
   $('del').hidden=n==null;$('del').textContent='Delete site';$('err').textContent='';
@@ -199,7 +237,7 @@ $('del').onclick=()=>{
 $('form').onsubmit=e=>{
   e.preventDefault();
   const [lat,lon]=$('pos').value.split(',').map(x=>x.trim()===''?NaN:Number(x));
-  const s={name:$('name').value.trim(),lat,lon,dirs:[...picked]};
+  const s={name:$('name').value.trim(),lat,lon,dirs:[...picked],stn:$('stn').value,town:$('town').value};
   let bad=!s.name||!(Math.abs(lat)<=90)||!(Math.abs(lon)<=180)||!picked.size;
   for(const k of ['min','max','gust','rain']){if($(k).value==='')bad=true;s[k]=Number($(k).value)}
   for(const k of ['tlo','thi'])s[k]=$(k).value===''?null:Number($(k).value);
