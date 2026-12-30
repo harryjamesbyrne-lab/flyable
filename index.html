@@ -57,7 +57,6 @@ select{display:block;width:100%;min-height:46px;font:inherit;color:var(--ink);ba
 <label>Max wind km/h<input id="max" type="number" inputmode="decimal"></label>
 </div>
 <div class="row">
-<label>Max gust km/h<input id="gust" type="number" inputmode="decimal"></label>
 <label>Max rain chance %<input id="rain" type="number" inputmode="numeric"></label>
 </div>
 <div class="row">
@@ -93,11 +92,11 @@ async function loadFile(name,empty){
   try{const r=await fetch(url.replace('obs.json',name),{cache:'no-store'});return r.ok?await r.json():empty}catch(e){return empty}
 }
 const km=(a,b)=>111*Math.hypot(a.lat-b.lat,(a.lon-b.lon)*Math.cos(a.lat*Math.PI/180));
-const reading=o=>{const age=Math.round((Date.now()-new Date(o.time))/60000);return `${esc(o.dir||'?')} ${o.spd} km/h, gusts ${o.gust??'?'} (${age} min ago${age>90?', old':''})`};
+const reading=o=>{const age=Math.round((Date.now()-new Date(o.time))/60000);return `${esc(o.dir||'?')} ${o.spd} km/h (${age} min ago${age>90?', old':''})`};
 function station(s){
   if(!obs.length)return 'BOM readings not available';
   const o=obs.find(x=>x.name===s.stn)||[...obs].sort((a,b)=>km(s,a)-km(s,b))[0];
-  const out=o.spd<s.min||o.spd>s.max||o.gust>s.gust||(o.spd>0&&!s.dirs.includes(o.dir));
+  const out=o.spd<s.min||o.spd>s.max||(o.spd>0&&!s.dirs.includes(o.dir));
   return `BOM ${esc(o.name)}, ${Math.round(km(s,o))} km away: ${reading(o)}${out?'. <strong>Outside your limits</strong>':''}`;
 }
 function tideInfo(t,now){
@@ -109,13 +108,12 @@ function tideInfo(t,now){
 }
 function why(s,w,i,tide){
   const g=k=>i==null?w[k]:w[k][i];
-  const spd=g('wind_speed_10m'),dir=g('wind_direction_10m'),gst=g('wind_gusts_10m'),r=[];
-  if([spd,dir,gst].some(v=>v==null))return['no data'];
+  const spd=g('wind_speed_10m'),dir=g('wind_direction_10m'),r=[];
+  if([spd,dir].some(v=>v==null))return['no data'];
   if(!g('is_day'))r.push('dark');
   if(!s.dirs.includes(point(dir)))r.push('wind '+point(dir));
   if(spd<s.min)r.push('too light');
   if(spd>s.max)r.push('too strong');
-  if(gst>s.gust)r.push('gusty');
   if(g('precipitation')>0||(i!=null&&g('precipitation_probability')>s.rain))r.push('rain');
   if(s.tlo!=null||s.thi!=null){
     const t=(i==null?w.time:w.time[i]).slice(0,13),j=tide?tide.time.findIndex(x=>x.slice(0,13)===t):-1;
@@ -156,11 +154,11 @@ function forecast(s,data,tide){
       if(!t.startsWith(day))return '';
       const r=why(s,h,i,tide),ok=!r.length;if(ok)count++;
       const j=tide?tide.time.indexOf(t):-1,m=j<0?null:tide.sea_level_height_msl[j];
-      return `<tr class="${ok?'ok':h.is_day[i]?'bad':'night'}"><td>${ok?'✓':'✗'} ${t.slice(11,16)}</td><td>${point(h.wind_direction_10m[i])} ${Math.round(h.wind_speed_10m[i])}-${Math.round(h.wind_gusts_10m[i])}</td><td>${h.precipitation[i]??'?'} mm ${h.precipitation_probability[i]??'?'}%</td><td>${m==null?'–':m.toFixed(1)}</td><td>${r.join(', ')}</td></tr>`;
+      return `<tr class="${ok?'ok':h.is_day[i]?'bad':'night'}"><td>${ok?'✓':'✗'} ${t.slice(11,16)}</td><td>${point(h.wind_direction_10m[i])} ${Math.round(h.wind_speed_10m[i])}</td><td>${h.precipitation[i]??'?'} mm ${h.precipitation_probability[i]??'?'}%</td><td>${m==null?'–':m.toFixed(1)}</td><td>${r.join(', ')}</td></tr>`;
     }).join('');
     const rise=d.sunrise[n],set=d.sunset[n],b=bom[s.town]?.[day];
     return `<details><summary><strong>${when(day+'T00:00').slice(0,-6)}</strong> · ${count} flyable h<small>Sunrise ${rise.slice(11)} · Sunset ${set.slice(11)}${b?` · BOM ${esc(s.town)}: ${esc(b)}`:''}</small></summary>
-${tideChart(tide,day,rise,set)}<div class="scroll"><table><tr><th>Time</th><th>Wind-gust km/h</th><th>Rain</th><th>Tide m</th><th>Why not</th></tr>${rows}</table></div></details>`;
+${tideChart(tide,day,rise,set)}<div class="scroll"><table><tr><th>Time</th><th>Wind km/h</th><th>Rain</th><th>Tide m</th><th>Why not</th></tr>${rows}</table></div></details>`;
   }).join('');
 }
 function card(s,data,tide){
@@ -179,7 +177,7 @@ function card(s,data,tide){
   }
   return {go:!now.length,html:`<div class="top">${dial(s,c.wind_direction_10m)}<div>
 <h2>${esc(s.name)}</h2><div class="status">${status}</div><strong>${detail}</strong>
-<small>Now ${point(c.wind_direction_10m)} ${Math.round(c.wind_speed_10m)} km/h, gusts ${Math.round(c.wind_gusts_10m)}${now.length?'. Why not: '+now.join(', '):''}</small></div></div><small>${station(s)}</small><small>${tideInfo(tide,c.time)}</small>${forecast(s,data,tide)}`};
+<small>Now ${point(c.wind_direction_10m)} ${Math.round(c.wind_speed_10m)} km/h${now.length?'. Why not: '+now.join(', '):''}</small></div></div><small>${station(s)}</small><small>${tideInfo(tide,c.time)}</small>${forecast(s,data,tide)}`};
 }
 async function load(){
   const list=$('list');list.innerHTML=sites.length?'':'<p>No sites yet. Add one with its flyable wind directions and speeds.</p>';
@@ -189,7 +187,7 @@ async function load(){
   sites.forEach(async(s,n)=>{
     const el=document.createElement('article');list.append(el);
     el.innerHTML=`<h2>${esc(s.name)}</h2><small>Loading forecast…</small>`;
-    const v='wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,is_day';
+    const v='wind_speed_10m,wind_direction_10m,precipitation,is_day';
     try{
       const res=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${s.lat}&longitude=${s.lon}&current=${v}&hourly=${v},precipitation_probability&daily=sunrise,sunset&wind_speed_unit=kmh&timezone=auto&forecast_days=7`);
       if(!res.ok)throw new Error('server replied '+res.status);
@@ -208,7 +206,7 @@ function open(n){
   editing=n;const s=sites[n]||{};
   $('ftitle').textContent=n==null?'New site':'Edit site';
   $('name').value=s.name||'';$('pos').value=s.name?s.lat+', '+s.lon:'';
-  for(const k of ['min','max','gust','rain','tlo','thi'])$(k).value=s[k]??'';
+  for(const k of ['min','max','rain','tlo','thi'])$(k).value=s[k]??'';
   for(const [id,names,none] of [['stn',obs.map(o=>o.name),'Nearest station'],['town',Object.keys(bom),'None']]){
     const list=[...new Set([...names,s[id]].filter(Boolean))].sort();
     $(id).innerHTML=`<option value="">${none}</option>`+list.map(x=>`<option>${esc(x)}</option>`).join('');
@@ -239,7 +237,7 @@ $('form').onsubmit=e=>{
   const [lat,lon]=$('pos').value.split(',').map(x=>x.trim()===''?NaN:Number(x));
   const s={name:$('name').value.trim(),lat,lon,dirs:[...picked],stn:$('stn').value,town:$('town').value};
   let bad=!s.name||!(Math.abs(lat)<=90)||!(Math.abs(lon)<=180)||!picked.size;
-  for(const k of ['min','max','gust','rain']){if($(k).value==='')bad=true;s[k]=Number($(k).value)}
+  for(const k of ['min','max','rain']){if($(k).value==='')bad=true;s[k]=Number($(k).value)}
   for(const k of ['tlo','thi'])s[k]=$(k).value===''?null:Number($(k).value);
   if(bad||s.min>s.max){$('err').textContent='Fill in every field, pick at least one direction, and keep min wind below max.';return}
   if(editing==null)sites.push(s);else sites[editing]=s;
